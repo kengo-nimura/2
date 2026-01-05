@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <title>モンスト反射ガイド</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+
+  <style>
+    body {
+      margin: 0;
+      background: #000;
+      color: #fff;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: flex-start;
+      height: 100vh;
+      overflow: hidden;
+    }
+
+    #app {
+      position: relative;
+      width: 100%;
+      max-width: 480px;   /* スマホ幅ベース。必要なら変更してください */
+      aspect-ratio: 9 / 16; /* 縦長画面を想定。画像に合わせて変更すると綺麗 */
+      background: #111;
+    }
+
+    #stageImage {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      touch-action: none;
+      -webkit-user-drag: none;
+      user-select: none;
+      pointer-events: none; /* 画像には触れず、canvas だけに触れる */
+    }
+
+    #guideCanvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      touch-action: none; /* ブラウザのスクロールを抑制 */
+    }
+
+    #ui {
+      width: 100%;
+      max-width: 480px;
+      padding: 4px 8px 8px;
+      box-sizing: border-box;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12px;
+      background: #111;
+    }
+
+    button {
+      font-size: 12px;
+      padding: 4px 8px;
+      border-radius: 4px;
+      border: none;
+      background: #444;
+      color: #fff;
+    }
+
+    button:active {
+      background: #777;
+    }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <!-- 自分のスクショ画像に差し替えてください（同じフォルダに置く想定） -->
+    <img id="stageImage" src="image.jpg" alt="Stage">
+
+    <canvas id="guideCanvas"></canvas>
+  </div>
+
+  <div id="ui">
+    <div>
+      反射番号: <span id="lineIndex">1</span> / <span id="lineMax">99</span>
+    </div>
+    <div>
+      <button id="prevLine">&lt;</button>
+      <button id="nextLine">&gt;</button>
+      <button id="resetLine">線リセット</button>
+    </div>
+  </div>
+
+  <script>
+    // ---- 設定値 ----
+    const MAX_LINES = 99;
+
+    // ---- DOM 取得 ----
+    const app         = document.getElementById('app');
+    const img         = document.getElementById('stageImage');
+    const canvas      = document.getElementById('guideCanvas');
+    const ctx         = canvas.getContext('2d');
+    const lineIndexEl = document.getElementById('lineIndex');
+    const lineMaxEl   = document.getElementById('lineMax');
+    const prevBtn     = document.getElementById('prevLine');
+    const nextBtn     = document.getElementById('nextLine');
+    const resetBtn    = document.getElementById('resetLine');
+
+    lineMaxEl.textContent = MAX_LINES;
+
+    // ---- データ構造 ----
+    // 各線: { x1, y1, x2, y2 }（0〜1 の割合で保持 → リサイズしてもズレにくくする）
+    const lines = [];
+    for (let i = 0; i < MAX_LINES; i++) {
+      lines.push({
+        x1: 0.25,
+        y1: 0.5,
+        x2: 0.75,
+        y2: 0.5
+      });
+    }
+
+    let currentLineIndex = 0;
+    let dragging = false;
+    let dragTarget = null; // 'start' or 'end'
+
+    // ---- サイズ調整 ----
+    function resizeCanvas() {
+      const rect = app.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+
+      canvas.width  = rect.width * dpr;
+      canvas.height = rect.height * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      drawAll();
+    }
+
+    window.addEventListener('resize', resizeCanvas);
+    window.addEventListener('orientationchange', resizeCanvas);
+    window.addEventListener('load', resizeCanvas);
+
+    // ---- 描画 ----
+    function drawAll() {
+      const rect = app.getBoundingClientRect();
+      ctx.clearRect(0, 0, rect.width, rect.height);
+
+      for (let i = 0; i < MAX_LINES; i++) {
+        const line = lines[i];
+        const x1 = line.x1 * rect.width;
+        const y1 = line.y1 * rect.height;
+        const x2 = line.x2 * rect.width;
+        const y2 = line.y2 * rect.height;
+
+        ctx.lineWidth = (i === currentLineIndex) ? 4 : 2;
+        ctx.strokeStyle = (i === currentLineIndex) ? '#00ff88' : '#00aaff';
+
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+
+        // 端点のハンドル
+        ctx.fillStyle = (i === currentLineIndex) ? '#ffcc00' : '#ffffff';
+        const r = (i === currentLineIndex) ? 7 : 5;
+        ctx.beginPath();
+        ctx.arc(x1, y1, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(x2, y2, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // ---- 座標ユーティリティ ----
+    function getCanvasPoint(evt) {
+      const rect = canvas.getBoundingClientRect();
+      let clientX, clientY;
+
+      if (evt.touches && evt.touches.length > 0) {
+        clientX = evt.touches[0].clientX;
+        clientY = evt.touches[0].clientY;
+      } else {
+        clientX = evt.clientX;
+        clientY = evt.clientY;
+      }
+
+      return {
+        x: clientX - rect.left,
+        y: clientY - rect.top
+      };
+    }
+
+    function distance(ax, ay, bx, by) {
+      const dx = ax - bx;
+      const dy = ay - by;
+      return Math.sqrt(dx * dx + dy * dy);
+    }
+
+    // ---- ドラッグ処理 ----
+    function startDrag(evt) {
+      evt.preventDefault();
+
+      const rect = app.getBoundingClientRect();
+      const p = getCanvasPoint(evt);
+      const line = lines[currentLineIndex];
+
+      const x1 = line.x1 * rect.width;
+      const y1 = line.y1 * rect.height;
+      const x2 = line.x2 * rect.width;
+      const y2 = line.y2 * rect.height;
+
+      const r = 20; // 端点を掴める判定半径（px）
+
+      if (distance(p.x, p.y, x1, y1) <= r) {
+        dragging = true;
+        dragTarget = 'start';
+      } else if (distance(p.x, p.y, x2, y2) <= r) {
+        dragging = true;
+        dragTarget = 'end';
+      } else {
+        dragging = false;
+        dragTarget = null;
+      }
+    }
+
+    function moveDrag(evt) {
+      if (!dragging || !dragTarget) return;
+      evt.preventDefault();
+
+      const rect = app.getBoundingClientRect();
+      const p = getCanvasPoint(evt);
+
+      const nx = Math.min(Math.max(p.x / rect.width, 0), 1);
+      const ny = Math.min(Math.max(p.y / rect.height, 0), 1);
+
+      const line = lines[currentLineIndex];
+      if (dragTarget === 'start') {
+        line.x1 = nx;
+        line.y1 = ny;
+      } else if (dragTarget === 'end') {
+        line.x2 = nx;
+        line.y2 = ny;
+      }
+      drawAll();
+    }
+
+    function endDrag(evt) {
+      if (!dragging) return;
+      evt.preventDefault();
+      dragging = false;
+      dragTarget = null;
+    }
+
+    // ---- イベント登録（スマホ＋PC） ----
+    canvas.addEventListener('mousedown', startDrag);
+    canvas.addEventListener('mousemove', moveDrag);
+    window.addEventListener('mouseup', endDrag);
+
+    canvas.addEventListener('touchstart', startDrag, { passive: false });
+    canvas.addEventListener('touchmove',  moveDrag,  { passive: false });
+    canvas.addEventListener('touchend',   endDrag,   { passive: false });
+    canvas.addEventListener('touchcancel',endDrag,   { passive: false });
+
+    // ---- UI 操作 ----
+    function updateLineIndexDisplay() {
+      lineIndexEl.textContent = String(currentLineIndex + 1);
+      drawAll();
+    }
+
+    prevBtn.addEventListener('click', () => {
+      currentLineIndex = (currentLineIndex - 1 + MAX_LINES) % MAX_LINES;
+      updateLineIndexDisplay();
+    });
+
+    nextBtn.addEventListener('click', () => {
+      currentLineIndex = (currentLineIndex + 1) % MAX_LINES;
+      updateLineIndexDisplay();
+    });
+
+    resetBtn.addEventListener('click', () => {
+      const line = lines[currentLineIndex];
+      line.x1 = 0.25;
+      line.y1 = 0.5;
+      line.x2 = 0.75;
+      line.y2 = 0.5;
+      drawAll();
+    });
+
+    // 初期表示
+    updateLineIndexDisplay();
+  </script>
+</body>
+</html>
